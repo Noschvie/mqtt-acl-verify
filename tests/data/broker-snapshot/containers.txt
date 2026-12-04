@@ -1,0 +1,2 @@
+mosquitto iotstack_default=172.18.0.2
+nodered iotstack_default=172.18.0.4
