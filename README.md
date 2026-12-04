@@ -8,6 +8,7 @@ A successful CONNECT or SUBSCRIBE proves nothing. Mosquitto, for example, grants
 
 - **ACL tests** (`run`): connect, publish and receive cases with expected result `allow` or `deny`, Markdown report, non-zero exit code on failure (CI-friendly).
 - **Topic inventory** (`inventory`): who publishes and subscribes what, parsed from broker debug logs. Includes denied publishes, which is useful in an observation phase before rules are tightened.
+- **Client report** (`clients`): every connection with address, username, protocol and traffic; flags subscribers to `#` and `$SYS`, clients without traffic, unknown usernames and connections hidden behind Docker's userland proxy. `scripts/broker-snapshot.sh` maps those to their real peers.
 - **Safe by default**: test topics carry a `{probe}` level so no real device command is triggered; unique client IDs so no live device is kicked off; passwords only from environment variables.
 
 | Backend | ACL tests | Inventory |
@@ -48,6 +49,7 @@ Topic inventory from a Mosquitto log (`log_type all`):
 
 ```sh
 mqtt-acl-verify inventory broker.log --placeholders --by-user
+mqtt-acl-verify clients broker.log --gateway 172.18.0.1      # who connected, what to check
 ```
 
 ## Try it locally
@@ -60,7 +62,7 @@ mqtt-acl-verify inventory broker.log --placeholders --by-user
 
 - [Test model](docs/test-model.md) – how cases are executed, what "allow" and "deny" mean, safety rules
 - [Configuration](docs/configuration.md) – `config.yaml` and `cases.yaml` reference
-- [Topic inventory](docs/inventory.md) – deriving profiles from broker logs
+- [Topic inventory](docs/inventory.md) – deriving profiles from broker logs, client report, brokers in Docker
 - [Test broker](docs/testbroker.md) – local Mosquitto with Classic ACL
 - [Test broker with Dynamic Security](docs/testbroker-dynsec.md) – local Mosquitto 2.1.4 with DynSec
 
