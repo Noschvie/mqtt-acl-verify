@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""Command line interface: `mqtt-acl-verify run` and `mqtt-acl-verify inventory`."""
+"""Command line interface: `mqtt-acl-verify run`, `inventory` and `clients`."""
 
 from __future__ import annotations
 
@@ -9,6 +9,7 @@ from pathlib import Path
 
 from . import __version__, report
 from .inventory import mosquitto as mosquitto_log
+from .inventory.clients import ClientReport
 from .model import ConfigError, load_config
 from .runner import Status, run_all
 
@@ -28,21 +29,39 @@ def _cmd_run(args: argparse.Namespace) -> int:
     return 0
 
 
-def _cmd_inventory(args: argparse.Namespace) -> int:
+def _parse_logs(paths: list[Path]):
     inv = None
-    for path in args.logfile:
+    for path in paths:
         with path.open(encoding="utf-8", errors="replace") as fh:
             inv = mosquitto_log.parse(fh, inv)
+    return inv
+
+
+def _cmd_inventory(args: argparse.Namespace) -> int:
+    inv = _parse_logs(args.logfile)
     if inv is None:
         return 0
     if args.exclude_probes:
         inv = inv.without_probes()
+    if args.collapse_random_ids:
+        inv = inv.with_collapsed_ids()
     if args.placeholders:
         inv = inv.with_placeholders()
     if args.by_user:
         inv = inv.by_username()
     out = inv.to_csv() if args.format == "csv" else inv.to_markdown()
     sys.stdout.write(out)
+    return 0
+
+
+def _cmd_clients(args: argparse.Namespace) -> int:
+    inv = _parse_logs(args.logfile)
+    if inv is None:
+        return 0
+    if args.exclude_probes:
+        inv = inv.without_probes()
+    rep = ClientReport.build(inv, args.gateway or [])
+    sys.stdout.write(rep.to_csv() if args.format == "csv" else rep.to_markdown())
     return 0
 
 
@@ -68,7 +87,19 @@ def build_parser() -> argparse.ArgumentParser:
                      help="merge all client IDs of a username into one row")
     inv.add_argument("-x", "--exclude-probes", action="store_true",
                      help="drop traffic of mqtt-acl-verify's own test connections")
+    inv.add_argument("-r", "--collapse-random-ids", action="store_true",
+                     help="collapse random client IDs (Net::MQTT::Simple[...], auto-<uuid>, mqttjs_...) to one pattern")
     inv.set_defaults(func=_cmd_inventory)
+
+    cli = sub.add_parser("clients", help="list connections and flag clients to check, from Mosquitto logs")
+    cli.add_argument("logfile", type=Path, nargs="+")
+    cli.add_argument("-f", "--format", choices=["md", "csv"], default="md")
+    cli.add_argument("-g", "--gateway", action="append", metavar="IP",
+                     help="gateway address of the broker's Docker network (connections via docker-proxy); "
+                          "repeat for several networks")
+    cli.add_argument("-x", "--exclude-probes", action="store_true",
+                     help="drop mqtt-acl-verify's own test connections")
+    cli.set_defaults(func=_cmd_clients)
     return parser
 
 
