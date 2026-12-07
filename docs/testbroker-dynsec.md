@@ -31,7 +31,7 @@ export MQTT_OBSERVER_PASSWORD=test MQTT_DYNSEC_ADMIN_PASSWORD=test \
 ./reload-check.sh
 ```
 
-Expected: `75 cases: 75 passed, 0 failed, 0 errors`, and `reload-check.sh` prints 9 × `PASS`.
+Expected: `89 cases: 89 passed, 0 failed, 0 errors`, and `reload-check.sh` prints 9 × `PASS`.
 
 Host ports: **1884** (plain), **8883** (TLS), **8884** to **8892** (mTLS). It can run next to `testbroker/` (1883). `setup.sh` needs `openssl` on the host to create the test certificates.
 
@@ -49,7 +49,7 @@ Host ports: **1884** (plain), **8883** (TLS), **8884** to **8892** (mTLS). It ca
 | `CN=homeassistant,O=mqtt-apps`, `CN=viewer,O=mqtt-apps` | PMSS design v0.8: applications **without password**, only via app certificate on 8887 | `role_homeassistant` resp. `role_viewer` |
 | `observer` | Observer for `mqtt-acl-verify` | Read and write `#` |
 | `tasmofleet`, `homeassistant`, `viewer` | Applications | As in `testbroker/acl` |
-| `kitchen`, `livingroom` | Tasmota devices, group `group_tasmota` | `cmnd/%u/#` read, `stat/%u/#` and `tele/%u/#` write |
+| `kitchen`, `livingroom` | Tasmota devices, group `group_tasmota` | `cmnd/%u/#` read, `stat/%u/#` and `tele/%u/#` write; plus a role per device (`role_dev_a1b2c3d4e5f6`, `role_dev_a1b2c3112233`, like `tf_role_dev_<mac>` in the PMSS spec) for FallbackTopic and discovery, see [test broker](testbroker.md) |
 
 ## Differences to Classic ACL
 
@@ -65,6 +65,8 @@ Host ports: **1884** (plain), **8883** (TLS), **8884** to **8892** (mTLS). It ca
 addRoleACL role_homeassistant publishClientReceive stat/# allow
 addRoleACL role_homeassistant publishClientReceive stat/+/FILEDOWNLOAD deny 10
 ```
+
+The viewer gets the same deny, and both get one for `stat/+/FILEUPLOAD`.
 
 Higher priority is evaluated first. Without the priority both rules have priority 0 and the order is not guaranteed.
 

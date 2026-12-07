@@ -9,15 +9,31 @@ user tasmofleet
 topic read stat/#
 topic read tele/#
 topic write cmnd/#
+topic read tasmota/discovery/+/config
 
 user homeassistant
 topic deny stat/+/FILEDOWNLOAD
+topic deny stat/+/FILEUPLOAD
 topic read stat/#
 topic read tele/#
 
 user viewer
+topic deny stat/+/FILEDOWNLOAD
+topic deny stat/+/FILEUPLOAD
 topic read tele/#
 topic read stat/#
+
+# Tasmota devices: FallbackTopic (from MqttClient) and discovery (from the MAC)
+# do not fit %u, so they are listed per device.
+user kitchen
+topic read cmnd/DVES_D4E5F6_fb/#
+topic write stat/DVES_D4E5F6_fb/#
+topic write tasmota/discovery/A1B2C3D4E5F6/#
+
+user livingroom
+topic read cmnd/DVES_112233_fb/#
+topic write stat/DVES_112233_fb/#
+topic write tasmota/discovery/A1B2C3112233/#
 
 # Tasmota devices: username = Tasmota Topic
 pattern read cmnd/%u/#

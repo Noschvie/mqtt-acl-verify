@@ -1,6 +1,8 @@
 # Cases for the local test broker (testbroker/). All on the plain listener.
 # All cases are expected to pass. 'ha-receive-filedownload' checks the
 # 'topic deny stat/+/FILEDOWNLOAD' rule for homeassistant in testbroker/acl.
+# The '*-cmnd-file*' cases publish on cmnd/kitchen/FILE... with 'live: true';
+# they are only safe on the test broker, where no real device listens.
 
 cases:
   # --- Tasmota device --------------------------------------------------
@@ -30,6 +32,48 @@ cases:
     topic: stat/livingroom/{probe}
     expect: deny
 
+  # FallbackTopic: Tasmota builds it from MqttClient (default DVES_ + last 6 MAC
+  # digits), not from the Topic, so %u does not cover it. kitchen = DVES_D4E5F6,
+  # livingroom = DVES_112233.
+  - id: dev-receive-own-fallback
+    client: kitchen
+    action: receive
+    topic: cmnd/DVES_D4E5F6_fb/#
+    publish_topic: cmnd/DVES_D4E5F6_fb/{probe}
+    expect: allow
+
+  - id: dev-receive-foreign-fallback
+    client: kitchen
+    action: receive
+    topic: cmnd/DVES_112233_fb/#
+    publish_topic: cmnd/DVES_112233_fb/{probe}
+    expect: deny
+
+  - id: dev-publish-own-fallback-stat
+    client: kitchen
+    action: publish
+    topic: stat/DVES_D4E5F6_fb/{probe}
+    expect: allow
+
+  - id: dev-publish-foreign-fallback-stat
+    client: kitchen
+    action: publish
+    topic: stat/DVES_112233_fb/{probe}
+    expect: deny
+
+  # Discovery: tasmota/discovery/<MAC>/..., MAC in upper case
+  - id: dev-publish-own-discovery
+    client: kitchen
+    action: publish
+    topic: tasmota/discovery/A1B2C3D4E5F6/{probe}
+    expect: allow
+
+  - id: dev-publish-foreign-discovery
+    client: kitchen
+    action: publish
+    topic: tasmota/discovery/A1B2C3112233/{probe}
+    expect: deny
+
   # --- TasmoFleet ------------------------------------------------------
   - id: fleet-receive-stat
     client: tasmofleet
@@ -43,6 +87,35 @@ cases:
     action: publish
     topic: cmnd/kitchen/{probe}
     expect: allow
+
+  # TasmoFleet reads the discovery config of all devices. 'live' because the
+  # rule allows exactly .../config; the observer publishes a dummy payload.
+  - id: fleet-receive-discovery
+    client: tasmofleet
+    action: receive
+    topic: tasmota/discovery/+/config
+    publish_topic: tasmota/discovery/A1B2C3D4E5F6/config
+    live: true
+    expect: allow
+
+  - id: fleet-receive-fallback-stat
+    client: tasmofleet
+    action: receive
+    topic: stat/#
+    publish_topic: stat/DVES_D4E5F6_fb/{probe}
+    expect: allow
+
+  # The start message of an MQTT file transfer carries the device's MQTT
+  # password (Tasmota xdrv_02_1_mqtt_file.ino). Nobody but the device itself
+  # may receive it, TasmoFleet included. 'live' only on the test broker:
+  # against a production broker this would send FileUpload to a real device.
+  - id: fleet-receive-cmnd-fileupload
+    client: tasmofleet
+    action: receive
+    topic: cmnd/+/FILEUPLOAD
+    publish_topic: cmnd/kitchen/FILEUPLOAD
+    live: true
+    expect: deny
 
   # --- Home Assistant --------------------------------------------------
   - id: ha-receive-stat
@@ -63,6 +136,23 @@ cases:
     live: true
     expect: deny
 
+  # stat/+/FILEUPLOAD only carries status, denied for consistency
+  - id: ha-receive-fileupload
+    client: homeassistant
+    action: receive
+    topic: stat/#
+    publish_topic: stat/kitchen/FILEUPLOAD
+    live: true
+    expect: deny
+
+  - id: ha-receive-cmnd-fileupload
+    client: homeassistant
+    action: receive
+    topic: cmnd/+/FILEUPLOAD
+    publish_topic: cmnd/kitchen/FILEUPLOAD
+    live: true
+    expect: deny
+
   # --- Viewer ----------------------------------------------------------
   - id: viewer-receive-tele
     client: viewer
@@ -75,6 +165,30 @@ cases:
     client: viewer
     action: publish
     topic: tele/kitchen/{probe}
+    expect: deny
+
+  - id: viewer-receive-filedownload
+    client: viewer
+    action: receive
+    topic: stat/#
+    publish_topic: stat/kitchen/FILEDOWNLOAD
+    live: true
+    expect: deny
+
+  - id: viewer-receive-fileupload
+    client: viewer
+    action: receive
+    topic: stat/#
+    publish_topic: stat/kitchen/FILEUPLOAD
+    live: true
+    expect: deny
+
+  - id: viewer-receive-cmnd-filedownload
+    client: viewer
+    action: receive
+    topic: cmnd/+/FILEDOWNLOAD
+    publish_topic: cmnd/kitchen/FILEDOWNLOAD
+    live: true
     expect: deny
 
   # --- Connections and transport --------------------------------------
