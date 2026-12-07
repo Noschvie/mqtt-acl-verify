@@ -28,10 +28,19 @@ mqtt-acl-verify inventory mosquitto.log -p -x -r                           # per
 
 | Option | Effect |
 |---|---|
-| `-p`, `--placeholders` | Replaces a topic level equal to the client's username by `%u` and equal to its client ID by `%c`. With the convention *username = Tasmota Topic*, `tele/kitchen/STATE` becomes `tele/%u/STATE`. |
+| `-p`, `--placeholders` | Replaces a topic level equal to the client's username by `%u` and equal to its client ID by `%c`. With the convention *username = Tasmota Topic*, `tele/kitchen/STATE` becomes `tele/%u/STATE`. Tasmota's per-device topics become `<MqttClient>_fb` and `<MAC>`, see below. |
 | `-u`, `--by-user` | Merges all client IDs of a username into one row. The client ID column then shows `*`, so search for a client ID without `-u`. |
 | `-x`, `--exclude-probes` | Drops traffic of mqtt-acl-verify's own test connections (client IDs `…-aclprobe-…`). Use it on production logs while tests ran. |
 | `-r`, `--collapse-random-ids` | Collapses client IDs that a library generates anew for every connection: `Net::MQTT::Simple[…]` (Perl, e.g. LoxBerry plugins) → `Net::MQTT::Simple[*]`, `auto-<uuid>` (assigned by Mosquitto, e.g. `mosquitto_pub` without `-i`) → `auto-*`, `mqttjs_…` → `mqttjs_*`. |
+
+**Tasmota topics that do not fit `%u`.** With `-p`, two topic families are grouped across devices:
+
+| Topic | Shown as | Depends on |
+|---|---|---|
+| `cmnd/DVES_1A2B3C_fb/POWER`, `stat/DVES_1A2B3C_fb/RESULT` | `cmnd/<MqttClient>_fb/POWER`, `stat/<MqttClient>_fb/RESULT` | FallbackTopic, built from `MqttClient` (default `DVES_` plus the last 6 MAC digits) |
+| `tasmota/discovery/A1B2C3D4E5F6/config` | `tasmota/discovery/<MAC>/config` | MAC |
+
+`<MqttClient>` and `<MAC>` are display placeholders, not Mosquitto patterns. These topics need a rule per device (`tf_role_dev_<mac>` in the PMSS spec), so a profile row with them means "one rule per device", not one generic rule.
 
 The unique probe levels of test messages (`_aclprobe_3f9a1c`) are always shown as `{probe}`, so repeated test runs collapse into one row.
 
@@ -69,11 +78,16 @@ The report contains:
   - connections from the gateway address (real peer hidden by docker-proxy),
   - subscribers to all topics (`#`, `+/#`, …) – on a broker without ACL they also receive sensitive topics such as Tasmota's `stat/+/FILEDOWNLOAD`,
   - subscribers to `$` topics (`$SYS`, `$CONTROL`, …),
+  - subscriptions covering **device passwords**: filters that match `cmnd/<any device>/FILEUPLOAD` or `…/FILEDOWNLOAD`, e.g. `#`, `cmnd/#`, `cmnd/+/FILEUPLOAD`, `+/+/#`. The start message of a Tasmota MQTT file transfer (backup, restore) carries the device's MQTT password in clear text,
+  - subscriptions covering **backups**: filters that match `stat/<any device>/FILEDOWNLOAD`,
+  - **fallback topics**: all traffic on `cmnd|stat|tele/<MqttClient>_fb/…`, with username and client ID. A device subscribing to its own `cmnd/<MqttClient>_fb/#` shows its `MqttClient`,
   - clients that connected but neither published nor subscribed – they do not appear in the inventory at all,
   - persistent sessions (`c0`) with random client IDs – each connection leaves an orphaned session behind,
   - bridges.
 - **Clients per username:** random client IDs collapsed, with number of connections, addresses, protocol versions, publishes and subscriptions.
 - **Connections:** one row per `New client connected` line with Mosquitto's timestamp, address, username, client ID, `p`/`c`/`k` and the traffic that followed.
+
+The password and backup flags only consider filters whose device level is a wildcard: a device's own `cmnd/kitchen/#` is not flagged, nor is a literal subscription to one foreign device (look for those in the inventory). They are based on **subscriptions, not on the ACL**: on a broker without ACL, every flagged client receives the messages; with deny rules (e.g. Home Assistant on `stat/#` with a deny for FILEDOWNLOAD) a flag may be harmless, so check it with ACL cases (`run`). The CSV output has the columns `covers_device_passwords` and `covers_backups`.
 
 The report does not guess which application a client is. Topics are misleading: a client subscribing to `#` next to a gateway is not necessarily the gateway. Confirm on the client host which process holds the connection:
 
@@ -114,8 +128,8 @@ The broker-side view comes from `ss` in the container's network namespace (`nsen
 ## Recommended procedure
 
 1. **Observe:** debug logging on (`log_type all`, `connection_messages true`), broker restarted, no new restrictions. In Docker: `scripts/broker-snapshot.sh` right after the restart.
-2. **Identify clients:** `clients --gateway …`, confirm flagged clients on their hosts.
-3. **Derive profiles:** `--placeholders --by-user`, group similar clients.
+2. **Identify clients:** `clients --gateway …`, confirm flagged clients on their hosts. Every client in *Subscriptions covering device passwords* or *… backups* needs a decision before the switch-over: does it really need `#` / `cmnd/#`, or can it get a narrower profile? Let the observation phase include at least one MQTT backup, otherwise the password and backup traffic is missing from the log.
+3. **Derive profiles:** `--placeholders --by-user`, group similar clients. Rows with `<MqttClient>_fb` or `<MAC>` become rules per device; the *Fallback topics* section of `clients` lists which devices and applications use the FallbackTopic.
 4. **Write cases:** one allow case per needed topic, deny cases for neighbours.
 5. **Restrict:** apply ACLs, run `mqtt-acl-verify run`, watch `publish-denied` rows in the inventory.
 

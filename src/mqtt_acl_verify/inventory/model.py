@@ -21,6 +21,39 @@ RANDOM_CLIENT_IDS: list[tuple[re.Pattern[str], str]] = [
 ]
 
 
+# Tasmota topics that depend on other device values than the Topic, so %u does not
+# cover them: the FallbackTopic is built from MqttClient (cmnd/<MqttClient>_fb,
+# replies on stat/<MqttClient>_fb), discovery from the MAC (tasmota/discovery/<MAC>/...).
+TASMOTA_PREFIXES = ("cmnd", "stat", "tele")
+FALLBACK_SUFFIX = "_fb"
+MAC_LEVEL = re.compile(r"^[0-9A-Fa-f]{12}$")
+
+
+def is_fallback_topic(topic: str) -> bool:
+    """True for cmnd/stat/tele topics on a Tasmota FallbackTopic (<MqttClient>_fb)."""
+    levels = topic.split("/")
+    return (
+        len(levels) >= 2
+        and levels[0] in TASMOTA_PREFIXES
+        and levels[1].endswith(FALLBACK_SUFFIX)
+        and len(levels[1]) > len(FALLBACK_SUFFIX)
+    )
+
+
+def tasmota_placeholder(levels: list[str], index: int) -> str | None:
+    """Display placeholder for a per-device Tasmota level, or None.
+
+    '<MqttClient>_fb' and '<MAC>' are not Mosquitto patterns: these topics need a rule
+    per device (tf_role_dev_<mac> in the PMSS spec).
+    """
+    level = levels[index]
+    if index == 1 and is_fallback_topic("/".join(levels)):
+        return "<MqttClient>" + FALLBACK_SUFFIX
+    if index == 2 and levels[:2] == ["tasmota", "discovery"] and MAC_LEVEL.match(level):
+        return "<MAC>"
+    return None
+
+
 def collapse_client_id(client_id: str) -> str:
     """Return the pattern for a random client ID, or the client ID unchanged."""
     for pattern, replacement in RANDOM_CLIENT_IDS:
@@ -115,18 +148,20 @@ class Inventory:
     def with_placeholders(self) -> "Inventory":
         """Replace the client's own username/client ID in topic levels by %u / %c.
 
+        Tasmota's FallbackTopic and discovery MAC become '<MqttClient>_fb' and '<MAC>'.
         This makes per-device rules visible as one generic profile rule.
         """
         result = self._derived()
         for entry, n in self.counts.items():
+            original = entry.topic.split("/")
             levels = []
-            for level in entry.topic.split("/"):
+            for i, level in enumerate(original):
                 if entry.username not in ("?", "") and level == entry.username:
                     levels.append("%u")
                 elif level == entry.client_id:
                     levels.append("%c")
                 else:
-                    levels.append(level)
+                    levels.append(tasmota_placeholder(original, i) or level)
             generic = InventoryEntry(entry.username, entry.client_id, entry.direction, "/".join(levels))
             result.counts[generic] += n
         return result

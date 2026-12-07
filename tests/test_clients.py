@@ -3,7 +3,14 @@ from pathlib import Path
 
 from mqtt_acl_verify.cli import main
 from mqtt_acl_verify.inventory import Direction
-from mqtt_acl_verify.inventory.clients import ClientReport, is_dollar_topic, subscribes_all
+from mqtt_acl_verify.inventory.clients import (
+    BACKUP_TOPICS,
+    PASSWORD_TOPICS,
+    ClientReport,
+    covers_any_device,
+    is_dollar_topic,
+    subscribes_all,
+)
 from mqtt_acl_verify.inventory.model import collapse_client_id
 from mqtt_acl_verify.inventory.mosquitto import parse
 
@@ -187,9 +194,65 @@ def test_cli_clients_csv(capsys):
     assert lines[0].startswith("time,address,port,username,client_id,client_id_pattern,kind")
     assert len(lines) == 16
     nodered = next(line for line in lines if "nodered" in line)
-    assert nodered.endswith(",0,0,,1,0,0")
+    assert nodered.endswith(",0,0,,1,0,0,0,0")
+    viewer = next(line for line in lines if "mqtt-viewer" in line)
+    assert viewer.endswith(",1,1")  # subscribes to '#'
 
 
 def test_cli_inventory_collapse(capsys):
     assert main(["inventory", str(SAMPLE), "-r"]) == 0
     assert "| healthcheck | auto-* | publish | `iotstack/mosquitto/healthcheck` | 2 |" in capsys.readouterr().out
+
+
+# --- sensitive Tasmota topics -------------------------------------------------
+
+TASMOTA_LOG = """\
+1700000000: New client connected from 10.0.0.5:51234 as DVES_1A2B3C (p2, c1, k30, u'kitchen').
+1700000001: Received SUBSCRIBE from DVES_1A2B3C
+1700000001: \tcmnd/kitchen/# (QoS 0)
+1700000001: \tcmnd/DVES_1A2B3C_fb/# (QoS 0)
+1700000002: Received PUBLISH from DVES_1A2B3C (d0, q0, r1, m0, 'tasmota/discovery/A1B2C3D4E5F6/config', ... (900 bytes))
+1700000003: Received PUBLISH from DVES_1A2B3C (d0, q0, r0, m0, 'stat/DVES_1A2B3C_fb/RESULT', ... (20 bytes))
+1700000010: New client connected from 10.0.0.7:40000 as tasmofleet (p5, c1, k30, u'tasmofleet').
+1700000011: Received SUBSCRIBE from tasmofleet
+1700000011: \tstat/# (QoS 0)
+1700000011: \ttasmota/discovery/+/config (QoS 0)
+1700000012: Received PUBLISH from tasmofleet (d0, q0, r0, m0, 'cmnd/DVES_1A2B3C_fb/STATUS', ... (1 bytes))
+1700000020: New client connected from 10.0.0.8:40001 as monitor (p4, c1, k60, u'monitor').
+1700000021: Received SUBSCRIBE from monitor
+1700000021: \tcmnd/+/FILEUPLOAD (QoS 0)
+"""
+
+
+def tasmota_report() -> ClientReport:
+    return ClientReport.build(parse(TASMOTA_LOG.splitlines()))
+
+
+def test_covers_any_device():
+    password = PASSWORD_TOPICS[0]  # cmnd/<device>/FILEUPLOAD
+    for flt in ["#", "cmnd/#", "cmnd/+/#", "cmnd/+/FILEUPLOAD", "+/+/#", "+/+/+", "cmnd/+/FILEUPLOAD/#"]:
+        assert covers_any_device(flt, password), flt
+    for flt in ["cmnd/kitchen/#", "cmnd/kitchen/FILEUPLOAD", "stat/#", "cmnd/+/POWER", "cmnd/+", "$SYS/#"]:
+        assert not covers_any_device(flt, password), flt
+    assert covers_any_device("stat/+/FILEDOWNLOAD", BACKUP_TOPICS[0])
+    assert not covers_any_device("stat/+/FILEUPLOAD", BACKUP_TOPICS[0])
+
+
+def test_password_and_backup_readers():
+    rep = tasmota_report()
+    # the device's own cmnd/kitchen/# is not flagged
+    assert [(c.client_id, f) for c, f in rep.password_readers()] == [("monitor", "cmnd/+/FILEUPLOAD")]
+    assert [(c.client_id, f) for c, f in rep.backup_readers()] == [("tasmofleet", "stat/#")]
+
+
+def test_fallback_topics():
+    rep = tasmota_report()
+    rows = {(u, cid, d, t) for u, cid, d, t, _ in rep.fallback}
+    assert rows == {
+        ("kitchen", "DVES_1A2B3C", Direction.SUBSCRIBE, "cmnd/DVES_1A2B3C_fb/#"),
+        ("kitchen", "DVES_1A2B3C", Direction.PUBLISH, "stat/DVES_1A2B3C_fb/RESULT"),
+        ("tasmofleet", "tasmofleet", Direction.PUBLISH, "cmnd/DVES_1A2B3C_fb/STATUS"),
+    }
+    md = rep.to_markdown()
+    assert "### Subscriptions covering device passwords" in md
+    assert "| tasmofleet | tasmofleet | publish | `cmnd/DVES_1A2B3C_fb/STATUS` | 1 |" in md
