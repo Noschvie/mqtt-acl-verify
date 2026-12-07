@@ -8,7 +8,7 @@ A successful CONNECT or SUBSCRIBE proves nothing. Mosquitto, for example, grants
 
 - **ACL tests** (`run`): connect, publish and receive cases with expected result `allow` or `deny`, Markdown report, non-zero exit code on failure (CI-friendly).
 - **Topic inventory** (`inventory`): who publishes and subscribes what, parsed from broker debug logs. Includes denied publishes, which is useful in an observation phase before rules are tightened.
-- **Client report** (`clients`): every connection with address, username, protocol and traffic; flags subscribers to `#` and `$SYS`, clients without traffic, unknown usernames and connections hidden behind Docker's userland proxy. `scripts/broker-snapshot.sh` maps those to their real peers.
+- **Client report** (`clients`): every connection with address, username, protocol and traffic; flags subscribers to `#` and `$SYS`, subscriptions that cover Tasmota device passwords (MQTT file transfer) or backups, clients without traffic, unknown usernames and connections hidden behind Docker's userland proxy; lists traffic on Tasmota fallback topics. `scripts/broker-snapshot.sh` maps those to their real peers.
 - **Safe by default**: test topics carry a `{probe}` level so no real device command is triggered; unique client IDs so no live device is kicked off; passwords only from environment variables.
 
 | Backend | ACL tests | Inventory |

@@ -55,3 +55,40 @@ def test_exclude_probes():
     inv = parse((LOG + PROBE_LOG).splitlines()).without_probes()
     assert all("aclprobe" not in e.client_id for e, _ in inv.entries())
     assert inv.entries()
+
+
+TASMOTA_LOG = """\
+1700000000: New client connected from 10.0.0.5:51234 as DVES_1A2B3C (p2, c1, k30, u'kitchen').
+1700000001: Received SUBSCRIBE from DVES_1A2B3C
+1700000001: \tcmnd/DVES_1A2B3C_fb/# (QoS 0)
+1700000002: Received PUBLISH from DVES_1A2B3C (d0, q0, r1, m0, 'tasmota/discovery/A1B2C3D4E5F6/config', ... (900 bytes))
+1700000003: New client connected from 10.0.0.6:51235 as DVES_445566 (p2, c1, k30, u'livingroom').
+1700000004: Received SUBSCRIBE from DVES_445566
+1700000004: \tcmnd/DVES_445566_fb/# (QoS 0)
+1700000005: Received PUBLISH from DVES_445566 (d0, q0, r1, m0, 'tasmota/discovery/A1B2C3445566/config', ... (900 bytes))
+1700000006: Received PUBLISH from DVES_445566 (d0, q0, r0, m0, 'stat/DVES_445566_fb/RESULT', ... (20 bytes))
+"""
+
+
+def test_tasmota_placeholders():
+    inv = parse(TASMOTA_LOG.splitlines()).with_placeholders()
+    rows = {(e.username, e.direction, e.topic) for e, _ in inv.entries()}
+    assert ("kitchen", Direction.SUBSCRIBE, "cmnd/<MqttClient>_fb/#") in rows
+    assert ("livingroom", Direction.PUBLISH, "stat/<MqttClient>_fb/RESULT") in rows
+    assert ("kitchen", Direction.PUBLISH, "tasmota/discovery/<MAC>/config") in rows
+
+
+def test_tasmota_placeholders_group_devices():
+    """Two devices sharing one username collapse into one row per profile topic."""
+    shared = TASMOTA_LOG.replace("u'kitchen'", "u'shared'").replace("u'livingroom'", "u'shared'")
+    inv = parse(shared.splitlines()).with_placeholders().by_username()
+    rows = {(e.direction, e.topic): n for e, n in inv.entries()}
+    assert rows[(Direction.SUBSCRIBE, "cmnd/<MqttClient>_fb/#")] == 2
+    assert rows[(Direction.PUBLISH, "tasmota/discovery/<MAC>/config")] == 2
+
+
+def test_fallback_needs_a_name():
+    from mqtt_acl_verify.inventory.model import is_fallback_topic
+    assert is_fallback_topic("cmnd/DVES_1A2B3C_fb/POWER")
+    assert not is_fallback_topic("cmnd/_fb/POWER")
+    assert not is_fallback_topic("tasmota/DVES_fb/x")

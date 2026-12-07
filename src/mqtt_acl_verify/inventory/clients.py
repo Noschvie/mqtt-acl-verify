@@ -13,13 +13,46 @@ import io
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 
-from .model import Connection, Direction, Inventory, collapse_client_id, is_random_client_id
+from .model import (
+    Connection,
+    Direction,
+    Inventory,
+    collapse_client_id,
+    is_fallback_topic,
+    is_random_client_id,
+)
+
+ANY_DEVICE = None  # template level: any device, i.e. only matched by a wildcard
+
+# The start message of an MQTT file transfer carries the device's MQTT password in
+# clear text (Tasmota xdrv_02_1_mqtt_file.ino), stat/<topic>/FILEDOWNLOAD the backup.
+PASSWORD_TOPICS = (("cmnd", ANY_DEVICE, "FILEUPLOAD"), ("cmnd", ANY_DEVICE, "FILEDOWNLOAD"))
+BACKUP_TOPICS = (("stat", ANY_DEVICE, "FILEDOWNLOAD"),)
 
 
 def subscribes_all(topic_filter: str) -> bool:
     """True for filters that match every non-$ topic, e.g. '#', '+/#'."""
     levels = topic_filter.split("/")
     return levels[-1] == "#" and all(level == "+" for level in levels[:-1])
+
+
+def covers_any_device(topic_filter: str, template: tuple[str | None, ...]) -> bool:
+    """True if the filter matches the template topic for every device.
+
+    The device level (ANY_DEVICE) must be matched by a wildcard: 'cmnd/#' and
+    'cmnd/+/FILEUPLOAD' cover all devices, a device's own 'cmnd/kitchen/#' does not.
+    """
+    levels = topic_filter.split("/")
+    for i, level in enumerate(levels):
+        if level == "#":
+            return not topic_filter.startswith("$")
+        if i >= len(template):
+            return False
+        if level == "+":
+            continue
+        if template[i] is ANY_DEVICE or level != template[i]:
+            return False
+    return len(levels) == len(template)
 
 
 def is_dollar_topic(topic_filter: str) -> bool:
@@ -67,13 +100,19 @@ class ClientReport:
     connections: list[Connection]
     unknown: list[tuple[str, Direction, str, int]]  # traffic of client IDs without connect line
     gateways: set[str]
+    fallback: list[tuple[str, str, Direction, str, int]] = field(default_factory=list)
 
     @classmethod
     def build(cls, inv: Inventory, gateways: Iterable[str] = ()) -> "ClientReport":
         unknown = sorted(
             (e.client_id, e.direction, e.topic, n) for e, n in inv.counts.items() if e.username == "?"
         )
-        return cls(connections=list(inv.connections), unknown=unknown, gateways=set(gateways))
+        fallback = sorted(
+            (e.username, e.client_id, e.direction, e.topic, n)
+            for e, n in inv.counts.items() if is_fallback_topic(e.topic)
+        )
+        return cls(connections=list(inv.connections), unknown=unknown, gateways=set(gateways),
+                   fallback=fallback)
 
     # --- flags -----------------------------------------------------------------
 
@@ -85,6 +124,20 @@ class ClientReport:
 
     def dollar_subscribers(self) -> list[tuple[Connection, str]]:
         return [(c, f) for c in self.connections for f in dict.fromkeys(c.subscriptions) if is_dollar_topic(f)]
+
+    def _covering(self, templates) -> list[tuple[Connection, str]]:
+        return [
+            (c, f) for c in self.connections for f in dict.fromkeys(c.subscriptions)
+            if any(covers_any_device(f, t) for t in templates)
+        ]
+
+    def password_readers(self) -> list[tuple[Connection, str]]:
+        """Subscriptions that receive the start message of MQTT file transfers of any device."""
+        return self._covering(PASSWORD_TOPICS)
+
+    def backup_readers(self) -> list[tuple[Connection, str]]:
+        """Subscriptions that receive stat/<device>/FILEDOWNLOAD of any device."""
+        return self._covering(BACKUP_TOPICS)
 
     def without_traffic(self) -> list[Connection]:
         return [c for c in self.connections if not c.has_traffic]
@@ -159,6 +212,39 @@ class ClientReport:
             ([c.time, _address(c, gw), _user(c.username), c.client_id, f"`{f}`"] for c, f in self.dollar_subscribers()),
         )
 
+        out += ["### Subscriptions covering device passwords (`cmnd/<device>/FILEUPLOAD`, `…/FILEDOWNLOAD`)", ""]
+        if self.password_readers():
+            out += [
+                "The start message of a Tasmota MQTT file transfer (backup, restore) carries the "
+                "device's MQTT password in clear text. Only the device itself should receive it. "
+                "The log shows subscriptions, not the ACL: without ACL these clients receive it, "
+                "with deny rules check them with ACL cases (`run`).",
+                "",
+            ]
+        out += _table(
+            ["Time", "Address", "Username", "Client ID", "Filter"],
+            ([c.time, _address(c, gw), _user(c.username), c.client_id, f"`{f}`"] for c, f in self.password_readers()),
+        )
+
+        out += ["### Subscriptions covering backups (`stat/<device>/FILEDOWNLOAD`)", ""]
+        out += _table(
+            ["Time", "Address", "Username", "Client ID", "Filter"],
+            ([c.time, _address(c, gw), _user(c.username), c.client_id, f"`{f}`"] for c, f in self.backup_readers()),
+        )
+
+        out += ["### Fallback topics (`<MqttClient>_fb`)", ""]
+        if self.fallback:
+            out += [
+                "Tasmota's FallbackTopic is built from `MqttClient`, not from the Topic, so `%u` "
+                "does not cover it; it needs a rule per device. A device subscribing its own "
+                "`cmnd/<MqttClient>_fb/#` shows its `MqttClient`.",
+                "",
+            ]
+        out += _table(
+            ["Username", "Client ID", "Direction", "Topic", "Count"],
+            ([_user(u), cid, d.value, f"`{t}`", n] for u, cid, d, t, n in self.fallback),
+        )
+
         out += ["### Connected without traffic", ""]
         out += _table(
             ["Time", "Address", "Username", "Client ID"],
@@ -223,6 +309,7 @@ class ClientReport:
             "time", "address", "port", "username", "client_id", "client_id_pattern", "kind",
             "protocol", "clean", "keepalive", "publishes", "denied", "subscriptions",
             "via_gateway", "subscribes_all", "subscribes_dollar",
+            "covers_device_passwords", "covers_backups",
         ])
         for c in self.connections:
             subs = list(dict.fromkeys(c.subscriptions))
@@ -236,5 +323,7 @@ class ClientReport:
                 int(c.address in self.gateways),
                 int(any(subscribes_all(f) for f in subs)),
                 int(any(is_dollar_topic(f) for f in subs)),
+                int(any(covers_any_device(f, t) for f in subs for t in PASSWORD_TOPICS)),
+                int(any(covers_any_device(f, t) for f in subs for t in BACKUP_TOPICS)),
             ])
         return buf.getvalue()
