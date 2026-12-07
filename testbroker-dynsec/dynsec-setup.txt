@@ -60,14 +60,19 @@ addRoleACL role_tasmofleet publishClientReceive stat/# allow
 addRoleACL role_tasmofleet subscribePattern tele/# allow
 addRoleACL role_tasmofleet publishClientReceive tele/# allow
 addRoleACL role_tasmofleet publishClientSend cmnd/# allow
+# Discovery config of all devices (Tasmota publishes tasmota/discovery/<MAC>/config)
+addRoleACL role_tasmofleet subscribePattern tasmota/discovery/+/config allow
+addRoleACL role_tasmofleet publishClientReceive tasmota/discovery/+/config allow
 createClient tasmofleet -p test
 addClientRole tasmofleet role_tasmofleet
 
-# --- Home Assistant: read stat/# and tele/#, but never FILEDOWNLOAD (backup content) ---
+# --- Home Assistant: read stat/# and tele/#, but never FILEDOWNLOAD (backup content)
+#     and FILEUPLOAD (status only, denied for consistency) ---
 createRole role_homeassistant
 addRoleACL role_homeassistant subscribePattern stat/# allow
 addRoleACL role_homeassistant publishClientReceive stat/# allow
 addRoleACL role_homeassistant publishClientReceive stat/+/FILEDOWNLOAD deny 10
+addRoleACL role_homeassistant publishClientReceive stat/+/FILEUPLOAD deny 10
 addRoleACL role_homeassistant subscribePattern tele/# allow
 addRoleACL role_homeassistant publishClientReceive tele/# allow
 createClient homeassistant -p test
@@ -79,6 +84,8 @@ addRoleACL role_viewer subscribePattern tele/# allow
 addRoleACL role_viewer publishClientReceive tele/# allow
 addRoleACL role_viewer subscribePattern stat/# allow
 addRoleACL role_viewer publishClientReceive stat/# allow
+addRoleACL role_viewer publishClientReceive stat/+/FILEDOWNLOAD deny 10
+addRoleACL role_viewer publishClientReceive stat/+/FILEUPLOAD deny 10
 createClient viewer -p test
 addClientRole viewer role_viewer
 
@@ -117,3 +124,22 @@ createClient kitchen -p test
 addGroupClient group_tasmota kitchen
 createClient livingroom -p test
 addGroupClient group_tasmota livingroom
+
+# --- Tasmota devices: FallbackTopic and discovery per device ---
+# Like tf_role_dev_<mac> in the PMSS spec: role named after the MAC (lower case),
+# ACLs with the real topics. The FallbackTopic is built from MqttClient
+# (default DVES_ + last 6 MAC digits): cmnd/<MqttClient>_fb, replies on stat/<MqttClient>_fb.
+# kitchen: MAC A1B2C3D4E5F6, MqttClient DVES_D4E5F6
+createRole role_dev_a1b2c3d4e5f6
+addRoleACL role_dev_a1b2c3d4e5f6 subscribePattern cmnd/DVES_D4E5F6_fb/# allow
+addRoleACL role_dev_a1b2c3d4e5f6 publishClientReceive cmnd/DVES_D4E5F6_fb/# allow
+addRoleACL role_dev_a1b2c3d4e5f6 publishClientSend stat/DVES_D4E5F6_fb/# allow
+addRoleACL role_dev_a1b2c3d4e5f6 publishClientSend tasmota/discovery/A1B2C3D4E5F6/# allow
+addClientRole kitchen role_dev_a1b2c3d4e5f6
+# livingroom: MAC A1B2C3112233, MqttClient DVES_112233
+createRole role_dev_a1b2c3112233
+addRoleACL role_dev_a1b2c3112233 subscribePattern cmnd/DVES_112233_fb/# allow
+addRoleACL role_dev_a1b2c3112233 publishClientReceive cmnd/DVES_112233_fb/# allow
+addRoleACL role_dev_a1b2c3112233 publishClientSend stat/DVES_112233_fb/# allow
+addRoleACL role_dev_a1b2c3112233 publishClientSend tasmota/discovery/A1B2C3112233/# allow
+addClientRole livingroom role_dev_a1b2c3112233

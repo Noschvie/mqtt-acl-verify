@@ -5,7 +5,7 @@
 | File | Content |
 |---|---|
 | `mosquitto.conf` | One plain listener, password file, ACL file, debug logging |
-| `acl` | Rules for admin, tasmofleet, homeassistant, viewer and Tasmota devices (`%u`) |
+| `acl` | Rules for admin, tasmofleet, homeassistant, viewer and Tasmota devices (`%u`, plus FallbackTopic and discovery per device) |
 | `config.yaml`, `cases.yaml` | Matching configuration and cases |
 | `compose.yaml`, `setup.sh` | Docker setup; `setup.sh` creates the password file and (re)starts the broker |
 
@@ -36,9 +36,20 @@ docker compose logs mosquitto > broker.log
 
 The examples call the command from the venv directly, so they also work in a new shell. With an activated venv, plain `mqtt-acl-verify` works as well.
 
-Expected: `11 cases: 11 passed, 0 failed, 0 errors` (exit code 0).
+Expected: `25 cases: 25 passed, 0 failed, 0 errors` (exit code 0).
 
-`ha-receive-filedownload` checks a deny rule: Home Assistant may read `stat/#`, but not `stat/+/FILEDOWNLOAD` (backup content). In the ACL file this is `topic deny stat/+/FILEDOWNLOAD`. A deny rule takes precedence over read/write rules regardless of line order. Remove the line and the case fails.
+`ha-receive-filedownload` checks a deny rule: Home Assistant may read `stat/#`, but not `stat/+/FILEDOWNLOAD` (backup content). In the ACL file this is `topic deny stat/+/FILEDOWNLOAD`. A deny rule takes precedence over read/write rules regardless of line order. Remove the line and the case fails. The viewer has the same rule (`viewer-receive-filedownload`).
+
+**Tasmota topics that do not fit `%u`.** Two topic families depend on other device values than the Topic, so the ACL lists them per device:
+
+| Device | MAC | MqttClient | FallbackTopic | Discovery |
+|---|---|---|---|---|
+| `kitchen` | `A1B2C3D4E5F6` | `DVES_D4E5F6` | `cmnd/DVES_D4E5F6_fb/#`, replies on `stat/DVES_D4E5F6_fb/#` | `tasmota/discovery/A1B2C3D4E5F6/#` |
+| `livingroom` | `A1B2C3112233` | `DVES_112233` | `cmnd/DVES_112233_fb/#`, replies on `stat/DVES_112233_fb/#` | `tasmota/discovery/A1B2C3112233/#` |
+
+Tasmota builds the FallbackTopic from `MqttClient` (default `DVES_` plus the last 6 hex digits of the MAC, changeable with the `MqttClient` command), see `GetTopic_P()` in `support_tasmota.ino`. The `dev-*-fallback*` and `dev-*-discovery` cases check own and foreign topics; TasmoFleet reads `tasmota/discovery/+/config` (`fleet-receive-discovery`).
+
+**MQTT file transfer.** The start message of `FileUpload` and `FileDownload` on `cmnd/<topic>/FILE…` carries the device's MQTT password in clear text (`xdrv_02_1_mqtt_file.ino`). The `*-cmnd-file*` cases check that Home Assistant, the viewer and TasmoFleet cannot receive it. `stat/+/FILEUPLOAD` only carries status, but is denied for Home Assistant and the viewer for consistency. These cases publish on the real topic names (`live: true`) and are therefore only part of the test broker cases, not of `examples/cases.example.yaml`.
 
 **After changing `acl` or `mosquitto.conf`** (including via `git pull`), run `./setup.sh` again. It recreates the container. Mosquitto reads these files only at startup, and a single-file bind mount keeps pointing to the old file once git replaces it, so a plain `docker compose up -d` or a reload via SIGHUP is not enough. To check what the broker sees:
 

@@ -36,6 +36,22 @@ cases:
     topic: stat/livingroom/{probe}
     expect: deny
 
+  # FallbackTopic: built from MqttClient (default DVES_ + last 6 MAC digits),
+  # not from the Topic. Adapt to the MqttClient of your devices (Status 6).
+  - id: dev-receive-own-fallback
+    client: kitchen
+    action: receive
+    topic: cmnd/DVES_D4E5F6_fb/#
+    publish_topic: cmnd/DVES_D4E5F6_fb/{probe}
+    expect: allow
+
+  - id: dev-receive-foreign-fallback
+    client: kitchen
+    action: receive
+    topic: cmnd/DVES_112233_fb/#
+    publish_topic: cmnd/DVES_112233_fb/{probe}
+    expect: deny
+
   # --- TasmoFleet ------------------------------------------------------
   - id: fleet-receive-stat
     client: tasmofleet
@@ -81,6 +97,14 @@ cases:
     client: viewer
     action: publish
     topic: tele/kitchen/{probe}
+    expect: deny
+
+  - id: viewer-receive-filedownload
+    client: viewer
+    action: receive
+    topic: stat/#
+    publish_topic: stat/kitchen/FILEDOWNLOAD
+    live: true
     expect: deny
 
   # --- Connections and transport --------------------------------------
